@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: Type AUTHORIZE_V2_CONTINUATION_ORDINALS_3_TO_8_USD_1 only for execution; any value is check-only when execution is false
+        description: Type AUTHORIZE_V2_CONTINUATION_ORDINALS_4_TO_8_USD_1 only for execution; any value is check-only when execution is false
         required: true
         type: string
       execute_scientific_run:
@@ -33,7 +33,7 @@ jobs:
       - run: uv python install 3.12 && uv sync --frozen
       - name: Validate canonical readiness without secrets
         run: |
-          uv run pytest --no-cov tests/unit/test_v2_continuation.py tests/unit/test_v2_preflight.py
+          uv run pytest --no-cov tests/unit/test_v2_continuation.py tests/unit/test_v2_execution.py tests/unit/test_v2_preflight.py
           jq -e '.maximum_primary_calls == 8 and .retries == 0
             and .maximum_reserved_cost_usd == "0.9400"
             and .absolute_ceiling_usd == "1.0000"' research/v2/protocol/micro-pilot-call-plan.json
@@ -44,27 +44,27 @@ jobs:
             and .scientific_checkpoint_state == "EMPTY_REQUIRED"
             and .blocker_codes == []' research/v2/readiness/amended-micro-pilot-readiness.json
           uv run archguard v2-micro-pilot continuation-validate --root .
-          jq -e '.V2_ORDINALS_3_TO_8_CONTINUATION_READY == true
+          jq -e '.V2_ORDINALS_4_TO_8_CONTINUATION_READY == true
             and .status == "READY" and .blocker_codes == []
-            and .first_ordinal == 3
-            and .remaining_ordinals == [3,4,5,6,7,8]
-            and .maximum_new_provider_requests == 6
+            and .first_ordinal == 4
+            and .remaining_ordinals == [4,5,6,7,8]
+            and .maximum_new_provider_requests == 5
             and .provider_calls_executed == 0
-            and .scientific_executions == 0' research/v2/readiness/ordinals-3-8-continuation-readiness.json
+            and .scientific_executions == 0' research/v2/readiness/ordinals-4-8-continuation-readiness.json
       - name: Upload source-free preflight
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: v2-micro-pilot-preflight
           path: |
-            research/v2/readiness/ordinals-3-8-continuation-readiness.json
-            research/v2/readiness/ordinals-3-8-cost-admission.json
+            research/v2/readiness/ordinals-4-8-continuation-readiness.json
+            research/v2/readiness/ordinals-4-8-cost-admission.json
 
   execute:
     needs: preflight
     if: >-
       inputs.execute_scientific_run == true &&
-      inputs.confirmation == 'AUTHORIZE_V2_CONTINUATION_ORDINALS_3_TO_8_USD_1'
+      inputs.confirmation == 'AUTHORIZE_V2_CONTINUATION_ORDINALS_4_TO_8_USD_1'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     environment: v2-micro-pilot
@@ -78,9 +78,9 @@ jobs:
       - run: uv python install 3.12 && uv sync --frozen
       - name: Validate frozen protocol
         run: |
-          jq -e '.V2_ORDINALS_3_TO_8_CONTINUATION_READY == true
-            and .first_ordinal == 3 and .maximum_new_provider_requests == 6
-            and .blocker_codes == []' research/v2/readiness/ordinals-3-8-continuation-readiness.json
+          jq -e '.V2_ORDINALS_4_TO_8_CONTINUATION_READY == true
+            and .first_ordinal == 4 and .maximum_new_provider_requests == 5
+            and .blocker_codes == []' research/v2/readiness/ordinals-4-8-continuation-readiness.json
           uv run archguard v2-micro-pilot continuation-validate --root .
           test ! -e "$RUNNER_TEMP/archguard-v2-evidence"
       - name: Execute bounded micro-pilot
@@ -104,7 +104,7 @@ jobs:
               echo "- Infrastructure failures: $(jq -r '.infrastructure_failures' "$CHECKPOINT")"
               echo "- Remaining calls: $(jq -r '.remaining_calls' "$CHECKPOINT")"
               echo "- Observed cost (USD): $(jq -r '.ledger.observed_cost_usd' "$CHECKPOINT")"
-              echo '- Continuation began from the canonical carried checkpoint at ordinal 3.'
+              echo '- Continuation began from the canonical carried checkpoint at ordinal 4.'
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo '## ArchGuard V2.2 Micro-Pilot\n\nNo provider call was checkpointed.' >> "$GITHUB_STEP_SUMMARY"

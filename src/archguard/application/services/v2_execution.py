@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from decimal import Decimal
 
 from archguard.application.ports.v2_execution import (
@@ -18,6 +19,8 @@ from archguard.domain.v2_execution import (
     ExecutionResult,
     ExecutionStatus,
     ProviderFailureRecord,
+    StageStatus,
+    TerminalClassification,
     frozen_identities,
 )
 
@@ -82,27 +85,57 @@ class V2MicroPilotRunner:
                     self.checkpoints.write(ledger, tuple(results), tuple(recorded_failures))
                     raise
                 except ProviderChargedFailure as error:
-                    ledger = ledger.record_provider_failure(identity.ordinal, error.usage)
-                    recorded_failures.append(
-                        ProviderFailureRecord(
+                    ledger = ledger.reconcile_success(identity.ordinal, error.usage)
+                    classification = _charged_terminal_classification(error)
+                    results.append(
+                        ExecutionResult(
                             identity,
-                            error.diagnostic,
+                            ExecutionStatus.COMPLETE,
                             1,
                             error.usage.input_tokens,
                             error.usage.output_tokens,
                             error.usage.cost,
+                            Decimal("0"),
+                            StageStatus.NOT_RUN,
+                            StageStatus.NOT_RUN,
+                            StageStatus.NOT_RUN,
+                            StageStatus.NOT_RUN,
+                            classification,
+                            (error.diagnostic.fingerprint,),
                             error.response_state,
                         )
                     )
                     self.checkpoints.write(ledger, tuple(results), tuple(recorded_failures))
-                    raise
+                    continue
                 except Exception:
                     # Failures before a provider request are neither attempts nor calls.
                     ledger = ledger.cancel_pre_provider(identity.ordinal)
                     self.checkpoints.write(ledger, tuple(results), tuple(recorded_failures))
                     raise
                 ledger = ledger.reconcile_success(identity.ordinal, outcome.usage)
-                assessment = self.processor.process(request, outcome.response)
+                try:
+                    assessment = self.processor.process(request, outcome.response)
+                except Exception:
+                    results.append(
+                        ExecutionResult(
+                            identity,
+                            ExecutionStatus.COMPLETE,
+                            1,
+                            outcome.usage.input_tokens,
+                            outcome.usage.output_tokens,
+                            outcome.usage.cost,
+                            Decimal("0"),
+                            StageStatus.NOT_RUN,
+                            StageStatus.NOT_RUN,
+                            StageStatus.NOT_RUN,
+                            StageStatus.FAILED,
+                            TerminalClassification.EVALUATOR_FAILURE,
+                            (_EVALUATOR_FAILURE_FINGERPRINT,),
+                            outcome.response_state,
+                        )
+                    )
+                    self.checkpoints.write(ledger, tuple(results), tuple(recorded_failures))
+                    continue
                 results.append(
                     ExecutionResult(
                         identity,
@@ -125,3 +158,17 @@ class V2MicroPilotRunner:
         finally:
             cleaned = self.cleanup_adapter.cleanup()
         return ledger, tuple(results), tuple(recorded_failures), cleaned
+
+
+_EVALUATOR_FAILURE_FINGERPRINT = hashlib.sha256(b"archguard.v2:evaluator-failure").hexdigest()
+
+
+def _charged_terminal_classification(error: ProviderChargedFailure) -> TerminalClassification:
+    if error.response_state in {
+        error.response_state.INCOMPLETE_MAX_OUTPUT,
+        error.response_state.INCOMPLETE_OTHER,
+    }:
+        return TerminalClassification.INCOMPLETE_RESPONSE
+    if error.response_state is error.response_state.REFUSAL:
+        return TerminalClassification.REFUSAL
+    return TerminalClassification.SCHEMA_REJECTION

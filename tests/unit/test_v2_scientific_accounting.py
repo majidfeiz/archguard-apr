@@ -12,7 +12,6 @@ from typer.testing import CliRunner
 
 from archguard.application.ports.v2_execution import (
     ProviderAdmissionFailure,
-    ProviderChargedFailure,
     ProviderOutcome,
 )
 from archguard.application.services.v2_execution import V2MicroPilotRunner
@@ -29,6 +28,7 @@ from archguard.entrypoints.cli.app import app
 from archguard.infrastructure.providers.retry import ProviderInvocationError
 from archguard.infrastructure.v2_evidence import AtomicCheckpointStore, load_checkpoint
 from archguard.infrastructure.v2_runtime import (
+    DeterministicFakeProvider,
     FakePreparer,
     FakeProcessor,
     NoopCleanup,
@@ -212,16 +212,14 @@ def test_usage_bearing_schema_failure_is_accepted_and_reconciled(
         AtomicCheckpointStore(tmp_path / "checkpoint.json"),
         NoopCleanup(),
     )
-    with pytest.raises(ProviderChargedFailure):
-        service.run()
+    service.run()
     ledger, results, failures = load_checkpoint(tmp_path / "checkpoint.json")
-    assert results == () and ledger.completed_calls == 0
-    assert ledger.provider_request_attempts == ledger.accepted_provider_calls == 1
-    assert ledger.observed_cost_usd == SyntheticUsage(5291, 2000).cost
-    assert failures[0].response_state is ProviderResponseState.SCHEMA_REJECTION
-    assert (failures[0].input_tokens, failures[0].output_tokens) == (5291, 2000)
-    with pytest.raises(ValueError, match="protocol amendment"):
-        ledger.reserve(1)
+    assert len(results) == 8 and ledger.completed_calls == 8
+    assert ledger.provider_request_attempts == ledger.accepted_provider_calls == 8
+    assert ledger.observed_cost_usd == SyntheticUsage(5291, 2000).cost * 8
+    assert failures == ()
+    assert all(item.response_state is ProviderResponseState.SCHEMA_REJECTION for item in results)
+    assert all(item.terminal_classification.value == "SCHEMA_REJECTION" for item in results)
 
 
 def test_untrustworthy_returned_usage_fails_without_fabricated_accounting(
@@ -283,3 +281,23 @@ def test_extraction_failure_remains_completed_scientific_execution(tmp_path: Pat
         for result in results
     )
     assert all(result.response_state is ProviderResponseState.COMPLETED for result in results)
+
+
+def test_evaluator_failure_after_accepted_usage_is_terminal_and_continues(tmp_path: Path) -> None:
+    class BrokenProcessor:
+        def process(self, request: object, response: bytes) -> object:
+            raise RuntimeError("source-bearing evaluator detail must not persist")
+
+    provider = DeterministicFakeProvider()
+    service = V2MicroPilotRunner(
+        FakePreparer("f" * 64),
+        provider,
+        BrokenProcessor(),  # type: ignore[arg-type]
+        AtomicCheckpointStore(tmp_path / "checkpoint.json"),
+        NoopCleanup(),
+    )
+    ledger, results, failures, _ = service.run()
+    assert len(provider.calls) == len(results) == ledger.completed_calls == 8
+    assert failures == ()
+    assert all(item.terminal_classification.value == "EVALUATOR_FAILURE" for item in results)
+    assert "source-bearing" not in (tmp_path / "checkpoint.json").read_text()
