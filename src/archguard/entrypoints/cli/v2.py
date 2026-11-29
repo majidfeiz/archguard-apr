@@ -8,9 +8,15 @@ import typer
 
 from archguard.application.services.v2_execution import V2MicroPilotRunner
 from archguard.domain.canonical import canonical_json
-from archguard.domain.v2_execution import BudgetLedger, ExecutionResult, ProviderFailureRecord
+from archguard.domain.v2_execution import ExecutionResult, ProviderFailureRecord
 from archguard.infrastructure.artifact_io import atomic_write
 from archguard.infrastructure.v2_capability_freeze import import_capability_evidence
+from archguard.infrastructure.v2_continuation import (
+    AUTHORIZATION as CONTINUATION_AUTHORIZATION,
+)
+from archguard.infrastructure.v2_continuation import (
+    load_continuation,
+)
 from archguard.infrastructure.v2_evidence import (
     AtomicCheckpointStore,
     import_evidence,
@@ -32,7 +38,7 @@ from archguard.infrastructure.v2_runtime import (
 from archguard.infrastructure.v2_scientific_history import validate_frozen_scientific_history
 
 app = typer.Typer(no_args_is_help=True)
-AUTHORIZATION = "AUTHORIZE_V2_AMENDED_MICRO_PILOT_8_CALLS_USD_1"
+AUTHORIZATION = CONTINUATION_AUTHORIZATION
 CAPABILITY_PROBE_AUTHORIZATION = "AUTHORIZE_V2_PROVIDER_CAPABILITY_PROBE_OBSERVABILITY_FIX_1_CALL"
 
 
@@ -54,6 +60,24 @@ def scientific_history_validate(
     """Validate the immutable source-free first scientific-run evidence."""
     validate_frozen_scientific_history(root)
     typer.echo("VALID")
+
+
+@app.command("continuation-validate")
+def continuation_validate(
+    root: Annotated[Path, typer.Option("--root")] = Path("."),
+) -> None:
+    """Validate the carried checkpoint and bounded continuation without provider access."""
+    state = load_continuation(root)
+    typer.echo(
+        json.dumps(
+            {
+                "first_ordinal": state.ledger.next_ordinal,
+                "fingerprint": state.protocol.fingerprint,
+                "status": "VALID",
+            },
+            sort_keys=True,
+        )
+    )
 
 
 @app.command("capability-freeze-import")
@@ -105,7 +129,8 @@ def execute(
     """Execute one clean amended run after exact human authorization."""
     if authorization != AUTHORIZATION:
         raise typer.BadParameter("exact V2 micro-pilot authorization is required")
-    protocol = _protocol(root)
+    continuation = load_continuation(root)
+    protocol = continuation.protocol
     resolved_output = output.resolve()
     try:
         resolved_output.relative_to(protocol.root)
@@ -120,10 +145,10 @@ def execute(
         raise typer.BadParameter("amended scientific execution requires an empty output directory")
     resolved_output.mkdir(parents=True, exist_ok=True)
     checkpoint_path = resolved_output / "checkpoint.json"
-    ledger = BudgetLedger()
-    carried: tuple[ExecutionResult, ...] = ()
-    failures: tuple[ProviderFailureRecord, ...] = ()
-    carried_attempts = 0
+    ledger = continuation.ledger
+    carried: tuple[ExecutionResult, ...] = continuation.results
+    failures: tuple[ProviderFailureRecord, ...] = continuation.failures
+    carried_attempts = ledger.provider_request_attempts
     workspace = V2Workspace(protocol)
     runner = V2MicroPilotRunner(
         workspace,

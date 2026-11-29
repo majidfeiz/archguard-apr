@@ -501,11 +501,11 @@ def test_authorized_execute_requires_clean_checkpoint_without_calling_provider(
             "--output",
             str(output),
             "--authorization",
-            "AUTHORIZE_V2_AMENDED_MICRO_PILOT_8_CALLS_USD_1",
+            "AUTHORIZE_V2_CONTINUATION_ORDINALS_3_TO_8_USD_1",
         ],
     )
     assert result.exit_code == 0, result.output
-    assert json.loads(result.output) == {"cleanup": True, "completed_calls": 0}
+    assert json.loads(result.output) == {"cleanup": True, "completed_calls": 1}
 
     resumed = tmp_path / "resumed"
     resumed.mkdir()
@@ -520,7 +520,7 @@ def test_authorized_execute_requires_clean_checkpoint_without_calling_provider(
             "--output",
             str(resumed),
             "--authorization",
-            "AUTHORIZE_V2_AMENDED_MICRO_PILOT_8_CALLS_USD_1",
+            "AUTHORIZE_V2_CONTINUATION_ORDINALS_3_TO_8_USD_1",
         ],
     )
     assert rejected_resume.exit_code == 2
@@ -535,7 +535,7 @@ def test_authorized_execute_requires_clean_checkpoint_without_calling_provider(
             "--output",
             str(repository_root / "forbidden-output"),
             "--authorization",
-            "AUTHORIZE_V2_AMENDED_MICRO_PILOT_8_CALLS_USD_1",
+            "AUTHORIZE_V2_CONTINUATION_ORDINALS_3_TO_8_USD_1",
         ],
     )
     assert inside.exit_code == 2
@@ -964,9 +964,9 @@ def test_protocol_and_workflow_gates(repository_root: Path) -> None:
     source = path.read_text()
     assert "Execution remains blocked until readiness is true" not in source
     assert "Future execution implementation" not in source
-    assert "if: ${{ false }}" in source
-    assert "CHECK_ONLY_REQUIRES_FUTURE_HUMAN_AUTHORIZATION" in source
-    assert "scientific-history-validate" in source
+    assert "inputs.execute_scientific_run == true" in source
+    assert "AUTHORIZE_V2_CONTINUATION_ORDINALS_3_TO_8_USD_1" in source
+    assert "continuation-validate" in source
     assert "AUTHORIZE_V2_AMENDED_MICRO_PILOT_8_CALLS_USD_1" not in source
     assert "OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}" in source
     assert "if: always()" in source

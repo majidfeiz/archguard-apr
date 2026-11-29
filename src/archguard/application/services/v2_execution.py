@@ -51,14 +51,17 @@ class V2MicroPilotRunner:
         ledger = ledger or BudgetLedger()
         if tuple(item.identity.ordinal for item in carried) != ledger.completed_ordinals:
             raise ValueError("checkpoint results contradict ledger")
-        if tuple(item.identity.ordinal for item in failures) != ledger.failed_attempt_ordinals:
+        if tuple(item.identity.ordinal for item in failures) != (
+            *ledger.attrition_ordinals,
+            *ledger.failed_attempt_ordinals,
+        ):
             raise ValueError("checkpoint failures contradict ledger")
         results = list(carried)
         recorded_failures = list(failures)
         self.checkpoints.write(ledger, tuple(results), tuple(recorded_failures))
         cleaned = False
         try:
-            for identity in frozen_identities()[ledger.completed_calls :]:
+            for identity in frozen_identities()[ledger.next_ordinal - 1 :]:
                 # Preparation happens before reservation, so it can never count as a provider call.
                 request = self.preparer.prepare(identity)
                 ledger = ledger.reserve(identity.ordinal)
