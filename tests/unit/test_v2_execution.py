@@ -30,6 +30,7 @@ from archguard.domain.v2_execution import (
     ExecutionIdentity,
     ProviderFailureDiagnostic,
     ProviderFailureKind,
+    ProviderFailureRecord,
     frozen_identities,
 )
 from archguard.domain.v2_micro_pilot import SyntheticUsage
@@ -136,8 +137,20 @@ def test_pre_provider_failure_is_not_a_call_and_always_cleans(
     assert cleanup.called
 
 
-def test_charged_failure_is_checkpointed_once_without_retry(
-    repository_root: Path, tmp_path: Path
+@pytest.mark.parametrize(
+    ("response_state", "classification"),
+    [
+        (ProviderResponseState.INCOMPLETE_MAX_OUTPUT, "INCOMPLETE_RESPONSE"),
+        (ProviderResponseState.INCOMPLETE_OTHER, "INCOMPLETE_RESPONSE"),
+        (ProviderResponseState.REFUSAL, "REFUSAL"),
+        (ProviderResponseState.SCHEMA_REJECTION, "SCHEMA_REJECTION"),
+    ],
+)
+def test_charged_terminal_outcome_is_checkpointed_and_continues_without_retry(
+    repository_root: Path,
+    tmp_path: Path,
+    response_state: ProviderResponseState,
+    classification: str,
 ) -> None:
     calls = 0
 
@@ -156,20 +169,20 @@ def test_charged_failure_is_checkpointed_once_without_retry(
                     True,
                     None,
                 ),
-                ProviderResponseState.INCOMPLETE_OTHER,
+                response_state,
             )
 
     service, cleanup = runner(repository_root, tmp_path, ChargedProvider())
-    with pytest.raises(ProviderChargedFailure):
-        service.run()
+    service.run()
     ledger, results, failures = load_checkpoint(tmp_path / "checkpoint.json")
-    assert calls == 1 and ledger.completed_ordinals == ()
-    assert ledger.failed_attempt_ordinals == (1,)
-    assert ledger.provider_request_attempts == ledger.accepted_provider_calls == 1
-    assert results == () and len(failures) == 1
+    assert calls == 8 and ledger.completed_ordinals == tuple(range(1, 9))
+    assert ledger.failed_attempt_ordinals == ()
+    assert ledger.provider_request_attempts == ledger.accepted_provider_calls == 8
+    assert len(results) == 8 and failures == ()
+    assert all(item.terminal_classification.value == classification for item in results)
     assert cleanup.called
-    with pytest.raises(ValueError, match="protocol amendment"):
-        ledger.reserve(1)
+    with pytest.raises(ValueError, match="call ceiling"):
+        ledger.reserve(9)
 
 
 def test_zero_usage_provider_rejection_is_attempt_not_call_or_scientific_completion(
@@ -209,6 +222,33 @@ def test_zero_usage_provider_rejection_is_attempt_not_call_or_scientific_complet
         ProviderChargedFailure(
             SyntheticUsage(0, 0), diagnostic, ProviderResponseState.SCHEMA_REJECTION
         )
+
+
+def test_accepted_failure_record_requires_usage_and_response_state() -> None:
+    usage = SyntheticUsage(100, 10)
+    diagnostic = ProviderFailureDiagnostic(
+        ProviderFailureKind.SCHEMA_REJECTION,
+        "response",
+        False,
+        None,
+        None,
+        True,
+        None,
+    )
+    record = ProviderFailureRecord(
+        ExecutionIdentity(1, "PySnooper-2", "BASELINE"),
+        diagnostic,
+        1,
+        usage.input_tokens,
+        usage.output_tokens,
+        usage.cost,
+        ProviderResponseState.SCHEMA_REJECTION,
+    )
+    assert record.accepted_provider_call_count == 1
+    with pytest.raises(ValueError, match="accepted failure requires response state"):
+        replace(record, response_state=ProviderResponseState.NOT_RECEIVED)
+    with pytest.raises(ValueError, match="trustworthy returned usage"):
+        replace(record, diagnostic=replace(diagnostic, usage_returned=False, fingerprint=""))
 
 
 @pytest.mark.parametrize(
@@ -501,11 +541,11 @@ def test_authorized_execute_requires_clean_checkpoint_without_calling_provider(
             "--output",
             str(output),
             "--authorization",
-            "AUTHORIZE_V2_CONTINUATION_ORDINALS_3_TO_8_USD_1",
+            "AUTHORIZE_V2_CONTINUATION_ORDINALS_4_TO_8_USD_1",
         ],
     )
     assert result.exit_code == 0, result.output
-    assert json.loads(result.output) == {"cleanup": True, "completed_calls": 1}
+    assert json.loads(result.output) == {"cleanup": True, "completed_calls": 2}
 
     resumed = tmp_path / "resumed"
     resumed.mkdir()
@@ -965,7 +1005,7 @@ def test_protocol_and_workflow_gates(repository_root: Path) -> None:
     assert "Execution remains blocked until readiness is true" not in source
     assert "Future execution implementation" not in source
     assert "inputs.execute_scientific_run == true" in source
-    assert "AUTHORIZE_V2_CONTINUATION_ORDINALS_3_TO_8_USD_1" in source
+    assert "AUTHORIZE_V2_CONTINUATION_ORDINALS_4_TO_8_USD_1" in source
     assert "continuation-validate" in source
     assert "AUTHORIZE_V2_AMENDED_MICRO_PILOT_8_CALLS_USD_1" not in source
     assert "OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}" in source

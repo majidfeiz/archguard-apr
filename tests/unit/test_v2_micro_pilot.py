@@ -196,8 +196,9 @@ def test_manual_workflow_is_safe_and_parseable(repository_root: Path) -> None:
     assert ".retries == 0" in source
     assert '.maximum_reserved_cost_usd == "0.9400"' in source
     assert '.absolute_ceiling_usd == "1.0000"' in source
-    assert "V2_ORDINALS_3_TO_8_CONTINUATION_READY == true" in source
-    assert "remaining_ordinals == [3,4,5,6,7,8]" in source
+    assert "V2_ORDINALS_4_TO_8_CONTINUATION_READY == true" in source
+    assert "AUTHORIZE_V2_CONTINUATION_ORDINALS_4_TO_8_USD_1" in source
+    assert "remaining_ordinals == [4,5,6,7,8]" in source
     assert "if: always()" in source
     assert "workflow_dispatch" in source and "schedule:" not in source
 

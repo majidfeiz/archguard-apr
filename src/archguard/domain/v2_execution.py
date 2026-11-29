@@ -36,12 +36,16 @@ class StageStatus(StrEnum):
 
 
 class TerminalClassification(StrEnum):
+    INCOMPLETE_RESPONSE = "INCOMPLETE_RESPONSE"
+    REFUSAL = "REFUSAL"
+    SCHEMA_REJECTION = "SCHEMA_REJECTION"
     EXTRACTION_FAILURE = "EXTRACTION_FAILURE"
     INVALID_PATCH = "INVALID_PATCH"
     POLICY_REJECTION = "POLICY_REJECTION"
     APPLICATION_FAILURE = "APPLICATION_FAILURE"
     TEST_FAILURE = "TEST_FAILURE"
     ARCHITECTURE_VIOLATION = "ARCHITECTURE_VIOLATION"
+    EVALUATOR_FAILURE = "EVALUATOR_FAILURE"
     SUCCESSFUL_REPAIR = "SUCCESSFUL_REPAIR"
     INFRASTRUCTURE_FAILURE = "INFRASTRUCTURE_FAILURE"
 
@@ -97,8 +101,8 @@ class ExecutionResult:
         for value in values:
             digest(value)
         check(
-            self.response_state == ProviderResponseState.COMPLETED,
-            "scientific completion requires a completed provider response",
+            self.response_state != ProviderResponseState.NOT_RECEIVED,
+            "scientific completion requires an accepted provider response",
         )
         object.__setattr__(self, "diagnostic_fingerprints", values)
 

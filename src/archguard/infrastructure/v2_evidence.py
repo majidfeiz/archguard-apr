@@ -312,7 +312,7 @@ def write_run_evidence(
             "scheduled": 8,
             "completed": len(results),
             "attrition_ordinals": list(ledger.attrition_ordinals),
-            "remaining": 8 - len(results),
+            "remaining": ledger.remaining_calls,
         },
         "checkpoint.json": checkpoint_value(ledger, results, failures, carried_calls=carried_calls),
         "cleanup-report.json": {
