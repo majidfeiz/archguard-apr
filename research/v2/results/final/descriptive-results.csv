@@ -1,0 +1,5 @@
+condition,completed,attrition,extraction_failure,incomplete_response,input_tokens,output_tokens,known_observed_cost_usd
+BASELINE,2,0,2,0,8003,2966,0.0644975
+FULL_ARCHGUARD,2,0,1,1,27792,2742,0.1106100
+GRAPH_CONSTRAINTS,2,0,1,1,27762,2577,0.10806
+GRAPH_ONLY,1,1,1,0,12564,901,0.044925
