@@ -138,6 +138,9 @@ def load_checkpoint(
         completed_ordinals=tuple(
             _integer(item) for item in cast(list[object], ledger_data["completed_ordinals"])
         ),
+        attrition_ordinals=tuple(
+            _integer(item) for item in cast(list[object], ledger_data.get("attrition_ordinals", []))
+        ),
         failed_attempt_ordinals=tuple(
             _integer(item) for item in cast(list[object], ledger_data["failed_attempt_ordinals"])
         ),
@@ -146,6 +149,9 @@ def load_checkpoint(
         infrastructure_failures=_integer(ledger_data["infrastructure_failures"]),
         in_flight_ordinal=cast(int | None, ledger_data["in_flight_ordinal"]),
         observed_cost_usd=Decimal(str(ledger_data["observed_cost_usd"])),
+        historical_unknown_cost_reserve_usd=Decimal(
+            str(ledger_data.get("historical_unknown_cost_reserve_usd", "0"))
+        ),
         reserved_cost_usd=Decimal(str(ledger_data["reserved_cost_usd"])),
     )
     results = tuple(_decode_result(cast(dict[str, object], item)) for item in value["results"])
@@ -154,7 +160,10 @@ def load_checkpoint(
     )
     if tuple(item.identity.ordinal for item in results) != ledger.completed_ordinals:
         raise ValueError("checkpoint results contradict ledger")
-    if tuple(item.identity.ordinal for item in failures) != ledger.failed_attempt_ordinals:
+    if tuple(item.identity.ordinal for item in failures) != (
+        *ledger.attrition_ordinals,
+        *ledger.failed_attempt_ordinals,
+    ):
         raise ValueError("checkpoint failures contradict ledger")
     return ledger, results, failures
 
@@ -281,6 +290,13 @@ def write_run_evidence(
             "remaining_calls": ledger.remaining_calls,
             "remaining_provider_requests": ledger.remaining_provider_requests,
             "observed_cost_usd": format(ledger.observed_cost_usd, "f"),
+            "historical_unknown_cost_reserve_usd": format(
+                ledger.historical_unknown_cost_reserve_usd, "f"
+            ),
+            "conservative_accounted_cost_usd": format(
+                ledger.observed_cost_usd + ledger.historical_unknown_cost_reserve_usd,
+                "f",
+            ),
             "reserved_cost_usd": format(ledger.reserved_cost_usd, "f"),
             "input_tokens": sum(item.input_tokens for item in results),
             "output_tokens": sum(item.output_tokens for item in results),
@@ -295,6 +311,7 @@ def write_run_evidence(
             "schema": "archguard.v2-attrition/v1",
             "scheduled": 8,
             "completed": len(results),
+            "attrition_ordinals": list(ledger.attrition_ordinals),
             "remaining": 8 - len(results),
         },
         "checkpoint.json": checkpoint_value(ledger, results, failures, carried_calls=carried_calls),

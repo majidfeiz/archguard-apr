@@ -173,28 +173,35 @@ class ProviderFailureRecord:
 @dataclass(frozen=True)
 class BudgetLedger:
     completed_ordinals: tuple[int, ...] = ()
+    attrition_ordinals: tuple[int, ...] = ()
     failed_attempt_ordinals: tuple[int, ...] = ()
     provider_request_attempts: int = 0
     accepted_provider_calls: int = 0
     infrastructure_failures: int = 0
     in_flight_ordinal: int | None = None
     observed_cost_usd: Decimal = Decimal("0")
+    historical_unknown_cost_reserve_usd: Decimal = Decimal("0")
     reserved_cost_usd: Decimal = Decimal("0")
 
     def __post_init__(self) -> None:
         completed = tuple(self.completed_ordinals)
+        attrition = tuple(self.attrition_ordinals)
         failed = tuple(self.failed_attempt_ordinals)
         check(completed == tuple(sorted(set(completed))), "duplicate or unordered ordinals")
+        check(attrition == tuple(sorted(set(attrition))), "duplicate or unordered attrition")
         check(failed == tuple(sorted(set(failed))), "duplicate or unordered failed ordinals")
         check(all(1 <= item <= MAX_CALLS for item in completed), "invalid completed ordinal")
-        check(completed == tuple(range(1, len(completed) + 1)), "contradictory resume state")
-        check(not set(completed) & set(failed), "completed and failed ordinals overlap")
+        check(all(1 <= item <= MAX_CALLS for item in attrition), "invalid attrition ordinal")
+        check(not set(completed) & set(attrition), "completed and attrition ordinals overlap")
+        accounted = tuple(sorted((*completed, *attrition)))
+        check(accounted == tuple(range(1, len(accounted) + 1)), "contradictory resume state")
+        check(not set(accounted) & set(failed), "accounted and failed ordinals overlap")
         check(
-            failed in {(), (len(completed) + 1,)},
+            failed in {(), (len(accounted) + 1,)},
             "failed ordinal must be the next scientific execution",
         )
         check(
-            self.provider_request_attempts == len(completed) + len(failed),
+            self.provider_request_attempts == len(accounted) + len(failed),
             "provider attempt count contradicts ordinal state",
         )
         check(
@@ -202,17 +209,26 @@ class BudgetLedger:
             "accepted provider call count is contradictory",
         )
         check(
-            self.infrastructure_failures == len(failed),
+            self.infrastructure_failures == len(attrition) + len(failed),
             "infrastructure failure count is contradictory",
         )
         check(self.provider_request_attempts <= MAX_CALLS, "provider request ceiling exceeded")
         check(self.observed_cost_usd >= 0, "negative observed cost")
         check(self.observed_cost_usd <= HARD_CEILING, "observed cost exceeds ceiling")
+        expected_unknown = Decimal(len(attrition)) * PER_CALL_RESERVATION
+        check(
+            self.historical_unknown_cost_reserve_usd == expected_unknown,
+            "historical unknown-cost reserve contradicts attrition",
+        )
+        check(
+            self.observed_cost_usd + self.historical_unknown_cost_reserve_usd <= HARD_CEILING,
+            "historical conservative cost exceeds ceiling",
+        )
         if self.in_flight_ordinal is None:
             check(self.reserved_cost_usd == 0, "reservation without in-flight call")
         else:
             check(not failed, "failed run cannot retain an in-flight reservation")
-            check(self.in_flight_ordinal == len(completed) + 1, "contradictory in-flight ordinal")
+            check(self.in_flight_ordinal == len(accounted) + 1, "contradictory in-flight ordinal")
             check(self.reserved_cost_usd == PER_CALL_RESERVATION, "invalid reservation")
 
     @property
@@ -220,8 +236,12 @@ class BudgetLedger:
         return len(self.completed_ordinals)
 
     @property
+    def next_ordinal(self) -> int:
+        return len(self.completed_ordinals) + len(self.attrition_ordinals) + 1
+
+    @property
     def remaining_calls(self) -> int:
-        return MAX_CALLS - self.completed_calls
+        return MAX_CALLS - len(self.completed_ordinals) - len(self.attrition_ordinals)
 
     @property
     def remaining_provider_requests(self) -> int:
@@ -230,7 +250,7 @@ class BudgetLedger:
     def reserve(self, ordinal: int) -> BudgetLedger:
         check(self.in_flight_ordinal is None, "ambiguous in-flight reservation")
         check(not self.failed_attempt_ordinals, "failed ordinal requires protocol amendment")
-        check(ordinal == self.completed_calls + 1, "out-of-order or duplicate ordinal")
+        check(ordinal == self.next_ordinal, "out-of-order or duplicate ordinal")
         check(self.provider_request_attempts < MAX_CALLS, "provider call ceiling reached")
         check(PER_CALL_RESERVATION <= Decimal("0.1175"), "per-call ceiling exceeded")
         check(
@@ -238,7 +258,8 @@ class BudgetLedger:
             "total reservation ceiling exceeded",
         )
         check(
-            self.observed_cost_usd + PER_CALL_RESERVATION <= HARD_CEILING,
+            self.observed_cost_usd + self.historical_unknown_cost_reserve_usd + PER_CALL_RESERVATION
+            <= HARD_CEILING,
             "absolute cost ceiling would be exceeded",
         )
         return replace(self, in_flight_ordinal=ordinal, reserved_cost_usd=PER_CALL_RESERVATION)
@@ -246,11 +267,14 @@ class BudgetLedger:
     def reconcile_success(self, ordinal: int, usage: SyntheticUsage) -> BudgetLedger:
         check(self.in_flight_ordinal == ordinal, "missing or contradictory reservation")
         check(usage.cost <= self.reserved_cost_usd, "usage contradicts reservation")
-        return BudgetLedger(
+        return replace(
+            self,
             completed_ordinals=(*self.completed_ordinals, ordinal),
             provider_request_attempts=self.provider_request_attempts + 1,
             accepted_provider_calls=self.accepted_provider_calls + 1,
             observed_cost_usd=self.observed_cost_usd + usage.cost,
+            in_flight_ordinal=None,
+            reserved_cost_usd=Decimal("0"),
         )
 
     def record_provider_failure(self, ordinal: int, usage: SyntheticUsage | None) -> BudgetLedger:
@@ -260,13 +284,15 @@ class BudgetLedger:
         check(observed <= self.reserved_cost_usd, "failure usage contradicts reservation")
         if usage is not None:
             check(usage.cost > 0, "zero-usage failure is not a charged provider call")
-        return BudgetLedger(
-            completed_ordinals=self.completed_ordinals,
+        return replace(
+            self,
             failed_attempt_ordinals=(ordinal,),
             provider_request_attempts=self.provider_request_attempts + 1,
             accepted_provider_calls=self.accepted_provider_calls + accepted,
             infrastructure_failures=self.infrastructure_failures + 1,
             observed_cost_usd=self.observed_cost_usd + observed,
+            in_flight_ordinal=None,
+            reserved_cost_usd=Decimal("0"),
         )
 
     def cancel_pre_provider(self, ordinal: int) -> BudgetLedger:
