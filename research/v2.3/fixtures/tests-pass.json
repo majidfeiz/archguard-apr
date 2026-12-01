@@ -1,0 +1,1 @@
+{"architecture_allowed":true,"expected_content":"new","fixture_id":"tests-pass","response":{"changed_paths":["value.txt"],"outcome":"PATCH","patch":"--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-old\n+new\n","schema_version":"archguard.patch-response/v2.3"},"response_state":"COMPLETED","schema":"archguard.v2.3-fixture/v1"}
