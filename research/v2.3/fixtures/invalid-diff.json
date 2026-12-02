@@ -1,0 +1,1 @@
+{"architecture_allowed":true,"expected_content":"new","fixture_id":"invalid-diff","response":{"changed_paths":["value.txt"],"outcome":"PATCH","patch":"not a unified diff","schema_version":"archguard.patch-response/v2.3"},"response_state":"COMPLETED","schema":"archguard.v2.3-fixture/v1"}

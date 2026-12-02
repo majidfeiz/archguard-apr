@@ -36,10 +36,22 @@ from archguard.infrastructure.v2_runtime import (
     V2Workspace,
 )
 from archguard.infrastructure.v2_scientific_history import validate_frozen_scientific_history
+from archguard.infrastructure.v23_replay import replay
 
 app = typer.Typer(no_args_is_help=True)
 AUTHORIZATION = CONTINUATION_AUTHORIZATION
 CAPABILITY_PROBE_AUTHORIZATION = "AUTHORIZE_V2_PROVIDER_CAPABILITY_PROBE_OBSERVABILITY_FIX_1_CALL"
+
+
+@app.command("patch-replay")
+def patch_replay(
+    fixture: Annotated[Path, typer.Option("--fixture")],
+    workspace: Annotated[Path, typer.Option("--workspace")],
+    output: Annotated[Path, typer.Option("--output")],
+) -> None:
+    """Replay one provider-free V2.3 fixture against an owned synthetic workspace."""
+    result = replay(fixture, workspace, output)
+    typer.echo(json.dumps({"classification": result.classification}, sort_keys=True))
 
 
 def _protocol(root: Path) -> FrozenProtocol:
