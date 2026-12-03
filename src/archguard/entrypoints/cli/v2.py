@@ -37,6 +37,7 @@ from archguard.infrastructure.v2_runtime import (
 )
 from archguard.infrastructure.v2_scientific_history import validate_frozen_scientific_history
 from archguard.infrastructure.v23_replay import replay
+from archguard.infrastructure.v23b_probe import check_only as v23b_check_only
 
 app = typer.Typer(no_args_is_help=True)
 AUTHORIZATION = CONTINUATION_AUTHORIZATION
@@ -52,6 +53,15 @@ def patch_replay(
     """Replay one provider-free V2.3 fixture against an owned synthetic workspace."""
     result = replay(fixture, workspace, output)
     typer.echo(json.dumps({"classification": result.classification}, sort_keys=True))
+
+
+@app.command("capability-probe-check-only")
+def capability_probe_check_only(
+    root: Annotated[Path, typer.Option("--root")] = Path("."),
+) -> None:
+    """Validate the V2.3B proposal without credentials or outbound requests."""
+    result = v23b_check_only(root)
+    typer.echo(json.dumps(result.__dict__, sort_keys=True))
 
 
 def _protocol(root: Path) -> FrozenProtocol:
